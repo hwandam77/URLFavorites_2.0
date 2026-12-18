@@ -196,4 +196,40 @@ class UrlFavorites::Integrations::LlamaServer::ClientTest < ActiveSupport::TestC
 
     UrlFavorites::Integrations::LlamaServer::Client.call("thread content", type: "twitter")
   end
+
+  def test_system_prompt_includes_cjk_prohibition_and_response_strips_cjk
+    cjk_leaked_response = {
+      choices: [
+        {
+          message: {
+            content: {
+              summary: "한국어 요약 关照 입니다.",
+              key_points: [
+                { category: "분류 过半", point: "핵심 내용 测试", timestamp: "" }
+              ],
+              tags: [ "rails", "한글测试" ],
+              sentiment: "neutral",
+              detail_content: "상세 설명 中文 본문입니다."
+            }.to_json
+          }
+        }
+      ]
+    }.to_json
+
+    stub_request(:post, LLAMA_TEST_URL + "/v1/chat/completions")
+      .with do |request|
+        system_message = JSON.parse(request.body).fetch("messages").first.fetch("content")
+        assert_includes system_message, "중국어 한자(CJK)"
+        true
+      end
+      .to_return(status: 200, body: cjk_leaked_response, headers: { "Content-Type" => "application/json" })
+
+    result = UrlFavorites::Integrations::LlamaServer::Client.call("test content", type: "webpage")
+
+    assert_equal "한국어 요약 입니다.", result[:summary]
+    assert_equal "분류", result[:key_points].first[:category]
+    assert_equal "핵심 내용", result[:key_points].first[:point]
+    assert_includes result[:tags], "한글"
+    assert_equal "상세 설명 본문입니다.", result[:detail_content]
+  end
 end

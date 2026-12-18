@@ -83,7 +83,7 @@ module UrlFavorites
 
           response = conn.post("/v1/chat/completions", body)
 
-          content = JSON.parse(response.body).dig("choices", 0, "message", "content")
+          content = strip_cjk_chars(JSON.parse(response.body).dig("choices", 0, "message", "content"))
           raise ServerError, "Blank completion content" if content.blank?
 
           [ content, model ]
@@ -128,6 +128,7 @@ module UrlFavorites
 
           result = inner.slice(:summary, :key_points, :tags, :sentiment)
           result[:detail_content] = inner[:detail_content] if inner.key?(:detail_content)
+          result = sanitize_cjk_result(result)
           result[:used_backend_model] = model
           result
         rescue Faraday::ServerError => e
@@ -180,6 +181,31 @@ module UrlFavorites
           else
             parsed
           end
+        end
+
+        CJK_CHAR_REGEX = /[\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF]+/
+
+        def self.sanitize_cjk_result(result)
+          result.transform_values { |value| sanitize_cjk_value(value) }
+        end
+
+        def self.sanitize_cjk_value(value)
+          case value
+          when String
+            strip_cjk_chars(value)
+          when Array
+            value.map { |item| sanitize_cjk_value(item) }
+          when Hash
+            value.transform_values { |item| sanitize_cjk_value(item) }
+          else
+            value
+          end
+        end
+
+        def self.strip_cjk_chars(text)
+          return text unless text.is_a?(String)
+
+          text.gsub(CJK_CHAR_REGEX, "").gsub(/[ \t]{2,}/, " ").strip
         end
 
         def self.parse_json_object(text)
@@ -267,6 +293,7 @@ module UrlFavorites
             - summary: under 200 characters
             - key_points: max 5 items
             - detail_content: 전체 핵심 내용을 3~5문단으로 작성한다. 원문이 어떤 언어이든 detail_content 는 반드시 한국어로 서술한다.
+            - 한국어 출력에는 중국어 한자(CJK)나 일본어 가나를 절대 섞지 않는다. 고유명사·코드·명령어 외의 모든 설명은 순수 한국어로만 작성한다.
             - Escape all line breaks inside JSON string values as \\n. Do not insert literal newline characters inside quoted JSON strings.
             #{youtube_prompt_rules(normalized_style) if type == "youtube"}
             #{twitter_prompt_rules if type == "twitter"}
